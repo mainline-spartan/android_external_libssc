@@ -67,7 +67,7 @@ genrule {
 }
 
 cc_library_shared {
-    name: "libssc",
+    name: "libssc_mainline",
     defaults: [
         "libssc_defaults",
         "libssc_glib_deps_defaults",
@@ -106,7 +106,7 @@ cc_binary {
         "libssc_glib_deps_defaults",
     ],
     srcs: ["src/libssc-cli.c"],
-    shared_libs: ["libssc"],
+    shared_libs: ["libssc_mainline"],
     local_include_dirs: ["src", "data"],
     header_libs: ["libssc_top_headers"],
 }
