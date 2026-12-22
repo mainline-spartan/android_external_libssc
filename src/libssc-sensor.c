@@ -76,7 +76,7 @@ static void
 discover (SSCSensor *self, GTask *task);
 
 static void
-attribute (SSCSensor *self, GTask *task);
+attribute (SSCSensor *self, ReportReceivedContext *ctx);
 
 static void
 report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_low, GArray *buf, gpointer user_data);
@@ -343,7 +343,7 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
 			ssc_suid_response__free_unpacked (suid_msg, NULL);
 
 			/* Sensor discovered, populate attributes */
-			attribute (ctx->sensor, ctx->task);
+			attribute (ctx->sensor, ctx);
 
 			return;
 		/* No sensor available for specified data type, complete task */
@@ -501,10 +501,30 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
 static void
 attribute_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
 {
-	g_autoptr (GError) error = NULL;
+	ReportReceivedContext *ctx = user_data;
+	SSCSensorPrivate *priv = NULL;
+	GError *error = NULL;
 
 	if (!ssc_client_send_finish (self, result, &error)) {
 		g_warning ("Sensor attribute request failed: %s", error->message);
+
+		/*
+		 * No request, so no attribute indication will complete the task:
+		 * complete it here (as for "no sensor"), else a synchronous
+		 * caller waits forever, e.g. after its cancellable fired.
+		 */
+		if (ctx->task) {
+			priv = ssc_sensor_get_instance_private (ctx->sensor);
+			if (priv->report_id) {
+				g_signal_handler_disconnect (self, priv->report_id);
+				priv->report_id = 0;
+			}
+			g_task_return_error (ctx->task, error);
+			g_clear_object (&ctx->task);
+			g_slice_free (ReportReceivedContext, ctx);
+		} else {
+			g_error_free (error);
+		}
 		return;
 	}
 
@@ -512,8 +532,9 @@ attribute_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
 }
 
 static void
-attribute (SSCSensor *self, GTask *task)
+attribute (SSCSensor *self, ReportReceivedContext *ctx)
 {
+	GTask *task = ctx->task;
 	g_autoptr (GArray) buf = NULL;
 	SscAttrRequest msg;
 	SSCSensorPrivate *priv = NULL;
@@ -536,7 +557,7 @@ attribute (SSCSensor *self, GTask *task)
 			 buf,
 			 g_task_get_cancellable (task),
 			 (GAsyncReadyCallback)attribute_ready,
-			 NULL);
+			 ctx);
 }
 
 /*****************************************************************************/
